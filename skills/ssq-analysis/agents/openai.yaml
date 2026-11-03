@@ -1,0 +1,4 @@
+interface:
+  display_name: "双色球分析与复盘"
+  short_description: "开奖前分析选号，记录实际购买和中奖，生成每周收支报告并持续复盘迭代"
+  default_prompt: "使用 $ssq-analysis 分析下一期参考号码、记录购买与中奖反馈，或生成我的双色球购买与中奖周报。"

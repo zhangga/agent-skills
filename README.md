@@ -5,7 +5,7 @@
 
 我的个人 Agent Skills 集合，把日常技术工作中可以复用的流程整理成独立能力，方便自己使用，也方便分享给其他人。
 
-目前从 **Codex 工作记忆** 开始：让做过的工作、解决过的问题和重要决策，在会话结束后仍然能找到。后续新增的 Skill 会继续按用途收录在这里。
+目前收录 **Codex 工作记忆** 和 **双色球分析与复盘**：前者保存可追溯的工作档案，后者通过官方开奖数据、提前保存的参考号码和实际反馈检验选号方法。新增的 Skill 会继续按用途收录在这里。
 
 [快速安装](#快速安装) · [Skills 目录](#skills-目录) · [开始使用](#开始使用) · [仓库结构](#仓库结构) · [常见问题](#常见问题)
 
@@ -21,6 +21,12 @@ npx skills add zhangga/agent-skills -a codex -g
 
 ```bash
 npx skills add zhangga/agent-skills --skill codex-work-memory -a codex -g
+```
+
+只安装 **双色球分析与复盘**：
+
+```bash
+npx skills add zhangga/agent-skills --skill ssq-analysis -a codex -g
 ```
 
 后续更新这个 Skill：
@@ -58,6 +64,20 @@ npx skills update codex-work-memory -g
 
 [使用指南](skills/codex-work-memory/README.md) · [配置目录](skills/codex-work-memory/references/configuration.md) · [Agent 收录约定](skills/codex-work-memory/references/agent-export.md) · [在 skills.sh 查看](https://skills.sh/zhangga/agent-skills/codex-work-memory)
 
+### 🎲 数据分析与复盘
+
+#### [ssq-analysis · 双色球分析与复盘](skills/ssq-analysis/SKILL.md)
+
+分析近一年官方开奖数据，在开奖前保存一组单式参考号码，记录实际购买、花费和奖金，生成按开奖日期归账的购买与中奖周报，并用后续开奖结果比较既定方法与随机对照。每30期做阶段评估，新方法先作纸面比较，再决定是否调整。历史分析尚未证明能提高未来中奖率。
+
+**依赖与范围：** Python 3.10+，脚本仅用标准库。账本与周报保存在技能目录外；开奖前一天的提醒和每周一09:00的上周报告由 Codex 自动化按需配置，安装不自动启用任务。选号提醒核实休市安排，周报照常统计。
+
+> 使用 $ssq-analysis 分析下一期双色球，给我一组参考号码，并在我反馈购买和中奖情况后复盘。
+
+> 使用 $ssq-analysis 生成上周的购买与中奖周报，列出花费、奖金、净收支和待补充记录。
+
+[执行工作流](skills/ssq-analysis/SKILL.md) · [命令与记账格式](skills/ssq-analysis/references/operations.md) · [方法评估约定](skills/ssq-analysis/references/evaluation.md) · [在 skills.sh 查看](https://skills.sh/zhangga/agent-skills/ssq-analysis)
+
 ## 开始使用
 
 安装后，在 Codex 中直接描述目标：
@@ -87,15 +107,21 @@ agent-skills/
 ├── README.md                    # 合集介绍、安装与导航
 ├── LICENSE
 └── skills/
-    └── codex-work-memory/
-        ├── README.md            # 给使用者看的指南
-        ├── SKILL.md             # 给 Agent 执行的工作流程
-        ├── config.example.json  # 不含个人信息的配置模板
+    ├── codex-work-memory/
+    │   ├── README.md            # 给使用者看的指南
+    │   ├── SKILL.md             # 给 Agent 执行的工作流程
+    │   ├── config.example.json  # 不含个人信息的配置模板
+    │   ├── agents/              # Codex 展示与调用配置
+    │   ├── scripts/             # 采集、存档、导出与可选投递
+    │   ├── references/          # 格式、配置和写作约定
+    │   ├── assets/              # 本地阅读页样式与交互
+    │   └── tests/               # 合成数据测试
+    └── ssq-analysis/
+        ├── SKILL.md             # 开奖前分析、反馈、周报与复盘流程
         ├── agents/              # Codex 展示与调用配置
-        ├── scripts/             # 采集、存档、导出与可选投递
-        ├── references/          # 格式、配置和写作约定
-        ├── assets/              # 本地阅读页样式与交互
-        └── tests/               # 合成数据测试
+        ├── scripts/             # 官方数据、预测、反馈账本与周报
+        ├── references/          # 执行约定与方法评估
+        └── tests/               # 隔离数据的周报测试
 ```
 
 每个 Skill 是一个独立目录。以后增加新能力时，在 `skills/` 下新增目录并补充这里的分类介绍即可。
@@ -125,6 +151,7 @@ agent-skills/
 ```bash
 python -m unittest discover -s skills/codex-work-memory/tests -v
 node --test skills/codex-work-memory/tests/filter.test.cjs
+python -m unittest discover -s skills/ssq-analysis/tests -v
 ```
 
 测试使用合成数据。提交改动时只包含可分享的程序、文档和示例，个人配置、会话记录及投递账本留在仓库外。问题和建议可通过 [Issues](https://github.com/zhangga/agent-skills/issues) 提交。
