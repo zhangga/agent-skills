@@ -5,9 +5,9 @@
 
 我的个人 Agent Skills 集合，把日常技术工作中可以复用的流程整理成独立能力，方便自己使用，也方便分享给其他人。
 
-目前收录 **Codex 工作记忆** 和 **双色球分析与复盘**：前者保存可追溯的工作档案，后者通过官方开奖数据、提前保存的参考号码和实际反馈检验选号方法。新增的 Skill 会继续按用途收录在这里。
+目前收录 **Codex 工作记忆**、**双色球分析与复盘** 和 **Antigravity 会话命名插件**：前两者面向 Codex Skills，后者面向 Antigravity App 自动维护顶层会话的状态化标题。新增的 Skill 或 Plugin 会继续按用途收录在这里。
 
-[快速安装](#快速安装) · [Skills 目录](#skills-目录) · [开始使用](#开始使用) · [仓库结构](#仓库结构) · [常见问题](#常见问题)
+[快速安装](#快速安装) · [Skills 目录](#skills-目录) · [Antigravity Plugins](#antigravity-plugins) · [开始使用](#开始使用) · [仓库结构](#仓库结构) · [常见问题](#常见问题)
 
 ## 快速安装
 
@@ -78,6 +78,36 @@ npx skills update codex-work-memory -g
 
 [执行工作流](skills/ssq-analysis/SKILL.md) · [命令与记账格式](skills/ssq-analysis/references/operations.md) · [方法评估约定](skills/ssq-analysis/references/evaluation.md) · [在 skills.sh 查看](https://skills.sh/zhangga/agent-skills/ssq-analysis)
 
+## Antigravity Plugins
+
+### 🏷️ 会话治理
+
+#### [session-naming · Antigravity 会话命名插件](plugins/session-naming/README.md)
+
+面向 Antigravity App 的原生插件（包含常驻 `rules/AGENTS.md`、完整 `SKILL.md` 与 UTF-8 本地 API 脚本），在顶层会话确立任务、发生状态跃迁或收尾时自动维护 `<state> [tags] <mandate> · <focus>` 格式标题，自动跳过 subagent 子会话与简单单轮纯问答，也支持按规范批量整理历史会话。
+
+**在多台电脑上启用（推荐挂载克隆目录）：**
+
+在 `~/.gemini/config/plugins.json` 中添加：
+
+```json
+{
+  "entries": [
+    { "path": "/path/to/agent-skills/plugins" }
+  ]
+}
+```
+
+或复制到本机插件目录：
+
+```bash
+agy plugin install ./plugins/session-naming
+```
+
+**依赖与范围：** Python 3.10+（仅标准库，Windows / macOS / Linux 通用），通过 Antigravity 本地 `ConversationService` 读写会话标题与标签。
+
+[插件说明](plugins/session-naming/README.md) · [完整规范](plugins/session-naming/skills/antigravity-session-naming/SKILL.md) · [常驻规则](plugins/session-naming/rules/AGENTS.md)
+
 ## 开始使用
 
 安装后，在 Codex 中直接描述目标：
@@ -106,6 +136,13 @@ npx skills update codex-work-memory -g
 agent-skills/
 ├── README.md                    # 合集介绍、安装与导航
 ├── LICENSE
+├── plugins/
+│   └── session-naming/          # Antigravity 原生插件（常驻规则 + Skill + 脚本）
+│       ├── plugin.json
+│       ├── README.md
+│       ├── assets/              # 插件图标
+│       ├── rules/               # 启用插件后生效的常驻规则
+│       └── skills/              # 完整命名规范、UTF-8 封装脚本与单测
 └── skills/
     ├── codex-work-memory/
     │   ├── README.md            # 给使用者看的指南
@@ -152,6 +189,8 @@ agent-skills/
 python -m unittest discover -s skills/codex-work-memory/tests -v
 node --test skills/codex-work-memory/tests/filter.test.cjs
 python -m unittest discover -s skills/ssq-analysis/tests -v
+python -m unittest discover -s plugins/session-naming/skills/antigravity-session-naming/tests -v
+agy plugin validate ./plugins/session-naming --strict
 ```
 
 测试使用合成数据。提交改动时只包含可分享的程序、文档和示例，个人配置、会话记录及投递账本留在仓库外。问题和建议可通过 [Issues](https://github.com/zhangga/agent-skills/issues) 提交。

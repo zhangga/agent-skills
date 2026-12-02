@@ -7,6 +7,8 @@
   "initial_since": null,
   "codex_home": "~/.codex",
   "source_roots": ["~/.codex/sessions", "~/.codex/archived_sessions"],
+  "antigravity_source_roots": [],
+  "antigravity_initial_since": null,
   "projects": [],
   "thread_metadata": {},
   "classification_overrides": {},

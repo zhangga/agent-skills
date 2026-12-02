@@ -33,6 +33,10 @@ _native_spec = importlib.util.spec_from_file_location("codex_work_memory_native_
 native_history = importlib.util.module_from_spec(_native_spec)
 _native_spec.loader.exec_module(native_history)
 
+_agy_spec = importlib.util.spec_from_file_location("codex_work_memory_antigravity_history", Path(__file__).with_name("antigravity_history.py"))
+antigravity_history = importlib.util.module_from_spec(_agy_spec)
+_agy_spec.loader.exec_module(antigravity_history)
+
 
 def iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
@@ -90,6 +94,18 @@ def is_subagent(metadata: dict) -> bool:
     return bool((isinstance(source, dict) and "subagent" in source)
                 or metadata.get("agent_path")
                 or metadata.get("parent_thread_id"))
+
+
+def redact(text):
+    text = re.sub(r'-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----.*?-----END (?:[A-Z ]+ )?PRIVATE KEY-----',
+                  '[REDACTED PRIVATE KEY]', text, flags=re.S)
+    text = re.sub(r'\b(?:(?:sk-|ghp_|github_pat_|plat\\?_|inf_|cred_)[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,})', '[REDACTED]', text)
+    text = re.sub(r'(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+', r'\1[REDACTED]', text)
+    text = re.sub(r'(?i)(?<![A-Za-z0-9_\\-])((?:\\*[\"\x27])?(?:[a-z][a-z0-9]*(?:\\?_|-))*(?:api(?:\\?_|-)?key|access(?:\\?_|-)?token|refresh(?:\\?_|-)?token|token|password|passwd|secret|appsk|auth|验证码)(?:\\*[\"\x27])?\s*[:=：]\s*)(?:\\*[\"\x27])?[^\s,;\"\x27}]+(?:\\*[\"\x27])?',
+                  r'\1[REDACTED]', text)
+    text = re.sub(r'(?i)([?&](?:flow_id|user_code|device_code)=)(?!\[REDACTED\])[^&#\s)>\]]+', r'\1[REDACTED]', text)
+    text = re.sub(r'\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b', '[REDACTED JWT]', text)
+    return text
 
 
 def message_text(payload: dict) -> str:
@@ -262,7 +278,7 @@ def read_rollout(path: Path):
     return meta, sorted(unique.values(), key=lambda e: (instant(e["time"]), e["event_id"])), errors, fingerprint
 
 
-def collect(config: dict, state: dict, since: datetime, until: datetime) -> dict:
+def collect(config: dict, state: dict, since: datetime, until: datetime, *, antigravity_since=None) -> dict:
     errors, threads, files = [], [], {}
     counts = Counter({key: 0 for key in (
         "files_enumerated", "files_read", "files_with_errors",
@@ -272,6 +288,10 @@ def collect(config: dict, state: dict, since: datetime, until: datetime) -> dict
         "threads_with_new_events", "missing_recent_sources", "metadata_threads",
         "native_databases_read", "native_threads_read", "native_items_read")})
     roots = [Path(p).expanduser().resolve() for p in config.get("source_roots", [])]
+    agy_roots = [Path(p).resolve() for p in config.get("antigravity_source_roots", [])]
+    agy_since = antigravity_since or since
+    agy_counts = Counter(databases_enumerated=0, databases_read=0, subagents_skipped=0,
+                         duplicate_copies=0, new_events=0, threads_with_new_events=0)
     if not roots:
         raise ValueError("config.source_roots must name local sessions and archived_sessions directories")
     default_archived = ((Path(config['codex_home']) / 'archived_sessions').expanduser().resolve()
@@ -310,8 +330,9 @@ def collect(config: dict, state: dict, since: datetime, until: datetime) -> dict
     known_metadata = config.get("thread_metadata", {})
     observed_ids = set()
     native_sources = []
+    agy_api = SimpleNamespace(event=event, iso=iso, redact=redact, real_user_text=real_user_text)
 
-    def sources():
+    def codex_sources():
         for path in sorted(files.values()):
             counts["files_enumerated"] += 1
             meta, events, source_errors, fingerprint = read_rollout(path)
@@ -353,6 +374,51 @@ def collect(config: dict, state: dict, since: datetime, until: datetime) -> dict
             except (OSError, ValueError, sqlite3.Error) as exc:
                 errors.append({'kind': 'native_history_read', 'path': str(history), 'error': str(exc)})
 
+    def antigravity_sources():
+        conversations = {}
+        for root in agy_roots:
+            try:
+                paths = sorted(root.iterdir())
+            except OSError as exc:
+                errors.append({"kind": "antigravity_root_read", "path": str(root), "error": str(exc)})
+                continue
+            for path in paths:
+                if path.suffix.lower() == ".pb":
+                    errors.append({"kind": "antigravity_unsupported_history", "path": str(path),
+                                   "error": "Legacy PB conversations are unsupported"})
+                if path.suffix.lower() != ".db":
+                    continue
+                agy_counts["databases_enumerated"] += 1
+                try:
+                    result = antigravity_history.read_thread(path.resolve(), agy_api)
+                except (OSError, ValueError, TypeError, OverflowError, sqlite3.Error) as exc:
+                    errors.append({"kind": "antigravity_history_read", "path": str(path), "error": str(exc)})
+                    continue
+                agy_counts["databases_read"] += 1
+                if result is None:
+                    agy_counts["subagents_skipped"] += 1
+                    continue
+                meta, events, fingerprint = result
+                thread_id = meta["id"]
+                if thread_id not in conversations:
+                    conversations[thread_id] = (path, meta, events, [], fingerprint)
+                else:
+                    agy_counts["duplicate_copies"] += 1
+                    prior_path, _, _, source_errors, prior_fingerprint = conversations[thread_id]
+                    if prior_fingerprint != fingerprint:
+                        source_errors.append({"kind": "antigravity_conflicting_copies",
+                                              "path": str(path), "other_path": str(prior_path),
+                                              "thread_id": thread_id})
+        for path, meta, events, source_errors, fingerprint in conversations.values():
+            locator = native_history.locator(path, meta["id"].removeprefix("agy:"))
+            yield locator, meta, events, source_errors, fingerprint, {
+                "source_kind": "antigravity_sqlite", "source_database": str(path.resolve()),
+                "source_client": path.parent.parent.name}
+
+    def sources():
+        yield from codex_sources()
+        yield from antigravity_sources()
+
     for path, meta, events, source_errors, fingerprint, source_extra in sources():
         thread_id = meta.get("id") or meta.get("session_id")
         if not thread_id:
@@ -375,7 +441,8 @@ def collect(config: dict, state: dict, since: datetime, until: datetime) -> dict
         # Parse errors from a positively identified out-of-scope thread cannot
         # block progress for the selected sources. Unknown sources still fail.
         errors.extend(source_errors)
-        counts["files_with_errors"] += bool(source_errors)
+        if source_extra.get("source_kind") != "antigravity_sqlite":
+            counts["files_with_errors"] += bool(source_errors)
         counts["local_top_level_sources"] += 1
         old = state.get("sources", {}).get(thread_id, {})
         processed = set(old.get("event_ids", []))
@@ -383,7 +450,9 @@ def collect(config: dict, state: dict, since: datetime, until: datetime) -> dict
         signatures = {e['event_id']: message_signature(thread_id, e) for e in events}
         known_signatures = old_signatures | {signatures[e['event_id']] for e in events
                                             if e['event_id'] in processed}
-        in_window = [e for e in events if since <= instant(e["time"]) < until]
+        is_antigravity = source_extra.get("source_kind") == "antigravity_sqlite"
+        source_since = agy_since if is_antigravity else since
+        in_window = [e for e in events if source_since <= instant(e["time"]) < until]
         counts["eligible_events_in_window"] += len(in_window)
         new = [e for e in in_window if e["event_id"] not in processed
                and signatures[e['event_id']] not in old_signatures]
@@ -407,7 +476,7 @@ def collect(config: dict, state: dict, since: datetime, until: datetime) -> dict
         cwd = meta.get("cwd") or db_meta.get("cwd", "")
         project_id, project_name, basis = classify(configured, db_meta, cwd, config.get("projects", []),
                                                   config.get("classification_overrides", {}).get(thread_id))
-        title = configured.get("title") or index.get(thread_id) or db_meta.get("title") or thread_id
+        title = configured.get("title") or index.get(thread_id) or db_meta.get("title") or meta.get("title") or thread_id
         archived = "archived_sessions" in str(path).replace('\\', '/').split('/') or bool(db_meta.get("archived"))
         threads.append({"thread_id": thread_id, "title": title,
                         "project_id": project_id, "project_name": project_name,
@@ -422,6 +491,9 @@ def collect(config: dict, state: dict, since: datetime, until: datetime) -> dict
                                        **source_extra}})
         counts["new_events"] += len(new)
         counts["context_events"] += len(context)
+        if is_antigravity:
+            agy_counts["new_events"] += len(new)
+            agy_counts["threads_with_new_events"] += bool(new)
     missing = []
     for thread_id, metadata in db.items():
         if thread_id in observed_ids or thread_id in excluded or is_subagent(metadata):
@@ -445,9 +517,13 @@ def collect(config: dict, state: dict, since: datetime, until: datetime) -> dict
     remote = [k for k, v in known_metadata.items() if v.get("hostId", "local") not in (None, "local")]
     return {"schema_version": 1, "window": {"since": iso(since), "until": iso(until),
             "timezone": config.get("timezone", "Asia/Shanghai"), "interval": "[since,until)"},
-            "coverage": {"complete_local": not errors, "source_scope": "local active + archived sessions + native SQLite history",
+            "coverage": {"complete_local": not errors, "source_scope": "local active + archived sessions + native SQLite history"
+                         + (" + Antigravity SQLite" if agy_roots else ""),
                          "source_roots": [str(p) for p in roots], "errors": errors,
                          "native_history_sources": native_sources,
+                         **({"antigravity_source_roots": [str(p) for p in agy_roots],
+                             "antigravity_since": iso(agy_since),
+                             "antigravity_counts": dict(agy_counts)} if agy_roots else {}),
                          "source_roots_present": present_roots,
                          "absent_optional_source_roots": absent_optional_roots,
                          "counts": dict(counts), "known_remote_thread_ids_excluded": remote,
@@ -457,7 +533,8 @@ def collect(config: dict, state: dict, since: datetime, until: datetime) -> dict
                                          "Default incremental scans revisit 48 hours; older timestamped edits or newly discovered history require an explicit --since backfill.",
                                          "All source files are enumerated regardless of creation-directory date.",
                                          "Existing JSONL sources take precedence over migrated SQLite history for the same thread.",
-                                         "Native SQLite source fingerprints cover that thread's persisted turns and items in one read transaction."]},
+                                         "Native SQLite source fingerprints cover that thread's persisted turns and items in one read transaction."]
+                         + (["Antigravity coverage is limited to persisted visible text in the configured local conversation databases; compacted or deleted full transcripts, attachments, tool output and cloud-only conversations are outside this source."] if agy_roots else [])},
             "threads": sorted(threads, key=lambda t: (t["project_name"] or "", t["title"]))}
 
 
@@ -490,6 +567,20 @@ def main() -> int:
         parser.error("Supply --since or config.initial_since for the first scan")
     if not args.since and state.get("pending_review_since"):
         since = min(since, instant(state["pending_review_since"]))
+    agy_since = None
+    if not args.since and config.get("antigravity_initial_since"):
+        agy_initial = instant(config["antigravity_initial_since"])
+        covered = state.get("antigravity_coverage", {})
+        if agy_initial < since and any(
+                not any(instant(start) <= agy_initial and instant(end) >= since
+                        for start, end in covered.get(root, []))
+                for root in config.get("antigravity_source_roots", [])):
+            since = min(since, agy_initial)
+        agy_since = max(since, agy_initial)
+        queued = [instant(row["time"]) for row in state.get("pending_reviews", [])
+                  if row.get("thread_id", "").startswith("agy:")]
+        if queued:
+            agy_since = min(agy_since, *queued)
     if since >= until:
         parser.error("--since must precede --until")
     out = args.out.resolve()
@@ -498,17 +589,22 @@ def main() -> int:
         protected.add(args.state.resolve())
     protected.update((Path(p).expanduser().resolve().parent / 'thread_history_1.sqlite')
                      for p in config.get('source_roots', []))
-    if out in protected or any(out.is_relative_to(Path(p).expanduser().resolve()) for p in config.get("source_roots", [])):
+    source_roots = config.get("source_roots", []) + config.get("antigravity_source_roots", [])
+    if out in protected or any(out.is_relative_to(Path(p).expanduser().resolve()) for p in source_roots):
         parser.error("--out must not overwrite config/state or write into source roots")
-    result = collect(config, state, since, until)
+    result = collect(config, state, since, until, antigravity_since=agy_since)
     out.parent.mkdir(parents=True, exist_ok=True)
     temp = out.with_name(out.name + ".tmp")
     with temp.open("w", encoding="utf-8", newline="\n") as handle:
         json.dump(result, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
     os.replace(temp, out)
-    print(json.dumps({"out": str(out), "complete_local": result["coverage"]["complete_local"],
-                      "counts": result["coverage"]["counts"], "errors": len(result["coverage"]["errors"])}, ensure_ascii=True))
+    coverage = result["coverage"]
+    summary = {"out": str(out), "complete_local": coverage["complete_local"],
+               "counts": coverage["counts"], "errors": len(coverage["errors"])}
+    if "antigravity_counts" in coverage:
+        summary["antigravity_counts"] = coverage["antigravity_counts"]
+    print(json.dumps(summary, ensure_ascii=True))
     return 0 if result["coverage"]["complete_local"] else 2
 
 

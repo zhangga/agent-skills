@@ -111,6 +111,9 @@ def source_catalog(batch):
     for thread in batch["threads"]:
         times = [e["time"] for e in thread.get("events", []) if not e.get("context_only")]
         catalog[thread["thread_id"]] = {"title": thread.get("title", ""), "source_path": thread.get("source_path", ""), "first_event_at": min(times, key=iso) if times else None, "last_event_at": max(times, key=iso) if times else None, "events": {e["event_id"]: e["time"] for e in thread.get("events", []) if not e.get("context_only")}}
+        if thread.get("source_kind") == "antigravity_sqlite":
+            catalog[thread["thread_id"]].update(source_kind=thread["source_kind"],
+                                                source_client=thread["source_client"])
     return catalog
 
 def merged_catalog(ledger):
@@ -308,6 +311,25 @@ def rebuild(root, preserve_state=False, preserve_briefs=False):
         for path in run.get('coverage', {}).get('source_roots_present',
             run.get('coverage', {}).get('source_roots', [])
             if run.get('coverage', {}).get('collection_complete_local', run.get('coverage', {}).get('complete_local')) else [])})
+    agy_covered = {}
+    for run in scans:
+        coverage = run.get("coverage", {})
+        if coverage.get("complete_local") is True:
+            for path in coverage.get("antigravity_source_roots", []):
+                start = coverage.get("antigravity_since", run["window"]["since"])
+                end = run["window"]["until"]
+                if iso(start) < iso(end):
+                    agy_covered.setdefault(path, []).append((start, end))
+    if agy_covered:
+        state["antigravity_coverage"] = {}
+        for path, windows in agy_covered.items():
+            merged = []
+            for start, end in sorted(windows, key=lambda window: iso(window[0])):
+                if merged and iso(start) <= iso(merged[-1][1]):
+                    merged[-1][1] = max(merged[-1][1], end, key=iso)
+                else:
+                    merged.append([start, end])
+            state["antigravity_coverage"][path] = merged
     # Advance only through contiguous complete windows. A later successful
     # manual backfill must not hide an earlier failed scan's uncovered range.
     if scans:

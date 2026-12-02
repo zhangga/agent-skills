@@ -19,16 +19,7 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def redact(text):
-    text = re.sub(r'-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----.*?-----END (?:[A-Z ]+ )?PRIVATE KEY-----',
-                  '[REDACTED PRIVATE KEY]', text, flags=re.S)
-    text = re.sub(r'\b(?:(?:sk-|ghp_|github_pat_|plat\\?_|inf_|cred_)[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,})', '[REDACTED]', text)
-    text = re.sub(r'(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+', r'\1[REDACTED]', text)
-    text = re.sub(r'(?i)(?<![A-Za-z0-9_\\-])((?:\\*[\"\x27])?(?:[a-z][a-z0-9]*(?:\\?_|-))*(?:api(?:\\?_|-)?key|access(?:\\?_|-)?token|refresh(?:\\?_|-)?token|token|password|passwd|secret|auth|验证码)(?:\\*[\"\x27])?\s*[:=：]\s*)(?:\\*[\"\x27])?[^\s,;\"\x27}]+(?:\\*[\"\x27])?',
-                  r'\1[REDACTED]', text)
-    text = re.sub(r'(?i)([?&](?:flow_id|user_code|device_code)=)(?!\[REDACTED\])[^&#\s)>\]]+', r'\1[REDACTED]', text)
-    text = re.sub(r'\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b', '[REDACTED JWT]', text)
-    return text
+redact = collector.redact
 
 
 def text_content(value):
@@ -100,6 +91,39 @@ def native_entries(thread, anchor_ids, start, end, max_chars, text_offset):
     return entries
 
 
+def antigravity_entries(thread, anchor_ids, start, end, max_chars, text_offset):
+    result = collector.antigravity_history.read_thread(Path(thread['source_database']), collector)
+    if result is None:
+        raise ValueError('Antigravity source is no longer a top-level conversation')
+    meta, events, fingerprint = result
+    tid = thread['thread_id']
+    actual = {e['event_id']: e for e in events}
+    if meta['id'] != tid or fingerprint != thread['checkpoint'].get('source_fingerprint') or not set(anchor_ids) <= actual.keys():
+        raise ValueError('Antigravity history changed since collection; re-collect before extracting evidence')
+    by_turn = {}
+    for eid in anchor_ids:
+        anchor = actual[eid]
+        by_turn.setdefault(anchor.get('turn_id') or eid, []).append(eid)
+    entries = []
+    for event in events:
+        relevant = by_turn.get(event.get('turn_id') or event['event_id'])
+        stamp = collector.instant(event['time'])
+        if not relevant or stamp >= end:
+            continue
+        text = event['text']
+        entries.append({
+            'evidence_id': 'evd_' + digest([tid, event['event_id']]), 'thread_id': tid,
+            'turn_id': event.get('turn_id'), 'time': event['time'], 'kind': event['role'] + '_message',
+            'source_path': thread['source_path'], 'source_line': event['source_line'],
+            'source_ordinal': event['source_ordinal'], 'source_kind': 'antigravity_sqlite',
+            'source_item_id': event['source_item_id'], 'time_basis': event['time_basis'],
+            'source_sha256': fingerprint, 'anchor_event_ids': sorted(relevant),
+            'context_only': stamp < start, 'excerpt': text[text_offset:text_offset + max_chars],
+            'redacted': '[REDACTED' in text, 'text_offset': text_offset, 'text_length': len(text),
+            'truncated': text_offset > 0 or len(text) > max_chars, 'call_id': None, 'tool_name': ''})
+    return entries
+
+
 def extract(batch, selections, *, limit=30, offset=0, max_chars=2000, text_offset=0):
     if limit < 1 or offset < 0 or not 100 <= max_chars <= 8000 or text_offset < 0:
         raise ValueError('Invalid evidence bounds: limit > 0, offsets >= 0, max_chars 100..8000')
@@ -117,6 +141,11 @@ def extract(batch, selections, *, limit=30, offset=0, max_chars=2000, text_offse
             raise ValueError('Evidence anchors must be new events in the selected batch thread')
         if thread.get('source_kind') == 'sqlite':
             entries.extend(native_entries(thread, anchor_ids, start, end, max_chars, text_offset))
+            continue
+        if thread.get('source_kind') == 'antigravity_sqlite':
+            agy_start = batch.get('coverage', {}).get('antigravity_since')
+            entries.extend(antigravity_entries(thread, anchor_ids,
+                           collector.instant(agy_start) if agy_start else start, end, max_chars, text_offset))
             continue
         path = Path(thread['source_path'])
         raw = path.read_bytes()
@@ -273,7 +302,9 @@ def main():
     args = ap.parse_args()
     batch = collector.read_json(args.batch)
     output = args.out.resolve()
-    if output == args.batch.resolve() or (args.selection and output == args.selection.resolve()) or any(output.is_relative_to(Path(p).resolve()) for p in batch.get('coverage', {}).get('source_roots', [])) or any(output == Path(p).resolve() for p in batch.get('coverage', {}).get('native_history_sources', [])):
+    coverage = batch.get('coverage', {})
+    source_roots = coverage.get('source_roots', []) + coverage.get('antigravity_source_roots', [])
+    if output == args.batch.resolve() or (args.selection and output == args.selection.resolve()) or any(output.is_relative_to(Path(p).resolve()) for p in source_roots) or any(output == Path(p).resolve() for p in coverage.get('native_history_sources', [])):
         ap.error('--out must not overwrite the batch or source logs')
     if args.selection and (args.thread_id or args.event_id):
         ap.error('Use either --selection or --thread-id with --event-id')

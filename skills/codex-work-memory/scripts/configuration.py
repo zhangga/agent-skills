@@ -53,6 +53,12 @@ def normalize_config(config: dict, config_path: Path, *, require_archive=True) -
         raise ValueError("source_roots must be a list of paths")
     roots = [absolute_path(path, base, "source_roots") for path in source_roots]
     cfg["source_roots"] = [str(path) for path in roots]
+    agy_roots = cfg.get("antigravity_source_roots", [])
+    if not isinstance(agy_roots, list):
+        raise ValueError("antigravity_source_roots must be a list of conversation directories")
+    agy_roots = list(dict.fromkeys(absolute_path(path, base, "antigravity_source_roots")
+                                   for path in agy_roots))
+    cfg["antigravity_source_roots"] = [str(path) for path in agy_roots]
     for project in cfg.get("projects", []):
         if project.get("path") and project.get("hostId", "local") in (None, "local"):
             project["path"] = str(absolute_path(project["path"], base, "projects[].path"))
@@ -67,6 +73,10 @@ def normalize_config(config: dict, config_path: Path, *, require_archive=True) -
             raise ValueError("archive_dir must not overlap Codex source_roots")
         if export.is_relative_to(source) or source.is_relative_to(export):
             raise ValueError("agent_export_dir must not overlap Codex source_roots")
+    for source in agy_roots:
+        for output in (archive, export):
+            if output.is_relative_to(source) or source.is_relative_to(output):
+                raise ValueError("Archive and export directories must not overlap Antigravity sources")
     if export == archive or any(
         export.is_relative_to(archive / name) or (archive / name).is_relative_to(export)
         for name in MANAGED_DIRS

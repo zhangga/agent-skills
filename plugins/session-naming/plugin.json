@@ -1,0 +1,21 @@
+{
+  "name": "session-naming",
+  "displayName": "Session Naming",
+  "version": "1.0.0",
+  "description": "Keep top-level Antigravity conversation titles aligned with their mandate, current state, and focus via the local ConversationService API.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "zhangga",
+    "url": "https://github.com/zhangga"
+  },
+  "homepage": "https://github.com/zhangga/agent-skills/tree/main/plugins/session-naming",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhangga/agent-skills"
+  },
+  "suggestedPrompts": [
+    "根据当前任务进展更新这个会话的标题",
+    "列出最近未归档的会话并按命名规范建议新标题",
+    "把这个会话重命名为指定标题"
+  ]
+}

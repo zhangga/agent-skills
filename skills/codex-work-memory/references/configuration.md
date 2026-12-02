@@ -27,6 +27,14 @@
 
 活动目录、自定义来源目录缺失，目录变成文件、没有权限、枚举失败，或元数据指向的近期日志丢失，仍算覆盖缺口。曾经存在的归档目录会记录在 state.source_roots_seen 中，后来消失也会报错。旧版已有成功基线但尚未记录目录历史时先保守处理；rebuild 可从旧运行恢复目录历史。不要为了消除错误而跳过所有缺失路径。
 
+## Antigravity 会话来源
+
+将本机需要采集的 `conversations` 目录写入个人配置的 `antigravity_source_roots`。Windows 常见路径为 `~/.gemini/antigravity/conversations`、`~/.gemini/antigravity-cli/conversations` 和 `~/.gemini/antigravity-ide/conversations`。只填需要接入且存在的目录。空列表关闭该来源。可用带时区的 `antigravity_initial_since` 指定默认采集下限，首次会补到该时刻，后续继续增量。显式 `collect.py --since` 可按需补采旧时间段，配置的 Codex 起点保持原值。
+
+扫描读取本机 SQLite 主会话，按已保存的用户消息时间和完成答复时间采集，用会话 ID 与步骤标识去重。报告从 `coverage.antigravity_since` 和 `coverage.antigravity_counts` 确认起点、数据库数量和新增会话数。已读成功的空目录计为零。无法读取的目录、旧 PB 文件、未知格式和不一致的重复副本写入覆盖缺口。
+
+只有已持久化的可见文本纳入审阅。旧会话被压缩掉的完整记录、附件、工具输出及仅存在云端的会话不在此范围。答复文字只支持会话陈述级证据。项目按工作区路径匹配，缺失或不明确时在审阅阶段归类。原始会话标识以 `agy:` 开头，资料包保留 SQLite 来源及步骤位置。
+
 ## 增删排除会话
 
 已有配置使用 set，无需再次 init。命令只更新 excluded_thread_ids，保留其他配置、已有档案及进度；每次实际修改在原配置旁保存 `.bak-<时间>-<标识>` 备份并原子替换，重复添加不会重复写入。它不回溯删除已保存的事项或修改已经提交的审阅状态。
